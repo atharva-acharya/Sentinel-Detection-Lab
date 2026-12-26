@@ -5,13 +5,15 @@
 | Field | Details |
 |---|---|
 | **Incident ID** | IR-002 |
-| **Sentinel Incident ID** | 3 |
+| **Sentinel Incident ID** | 3 (repeats of the same event: 8, 9) |
 | **Date** | 2026-06-11 |
 | **Severity** | Medium |
 | **Status** | Resolved |
 | **Analyst** | Atharva Acharya |
 | **MITRE ATT&CK Tactic** | Persistence |
 | **MITRE ATT&CK Technique** | T1136.001 - Create Account: Local Account |
+
+> **Corrected December 2026.** The first version said the detection window was two minutes and that the logs showed `backdooruser` being added to Administrators. A recheck of the logs showed about 3 minutes from creation to incident, and the group change event does not name the member, so that link is inferred.
 
 ---
 
@@ -22,7 +24,7 @@
 | 22:43:44 | New local user account `backdooruser` created by `labadmin` (Event ID 4720) |
 | 22:47:00 | Microsoft Sentinel analytics rule triggered — incident created |
 | 22:48:00 | Analyst investigation initiated |
-| 22:55:00 | Account confirmed as simulated persistence mechanism, no further propagation detected |
+| 22:55:00 | Account confirmed as simulated persistence mechanism |
 
 ---
 
@@ -59,11 +61,11 @@ SecurityEvent
 ### Analysis
 A new local user account named `backdooruser` was created by `labadmin` at 22:43:44 UTC. The account name is consistent with an attacker establishing a persistence mechanism via a backdoor account. Creation of local accounts outside of an approved change management process is a strong indicator of compromise.
 
-Review of subsequent events revealed that `backdooruser` was added to the local Administrators group within 4 minutes of creation (Event ID 4732 at 22:47:59 UTC), escalating the account to full administrative privileges on the host. This two-step pattern — account creation followed by privilege escalation — is characteristic of an attacker establishing persistent, high-privilege access.
+A member was added to the local Administrators group 4 minutes 15 seconds later (Event ID 4732 at 22:47:59 UTC). The event does not name the member. That it was `backdooruser` is inferred from the lab command and the timing. Account creation followed by privilege escalation is characteristic of an attacker establishing persistent, high-privilege access.
 
 ### Findings
 - Unauthorised local account `backdooruser` created outside approved process
-- Account immediately granted administrative privileges (see IR-003)
+- Account very likely granted administrative privileges 4 minutes 15 seconds later (inferred, see IR-003)
 - No evidence of the account being used for interactive logon post-creation
 - Account persists on system until remediation
 
@@ -74,7 +76,7 @@ Review of subsequent events revealed that `backdooruser` was added to the local 
 | Action | Status |
 |---|---|
 | Identified account creator (`labadmin`) | Complete |
-| Confirmed account added to Administrators group | Complete |
+| Matched the Administrators group change to this account (inferred from lab command and timing) | Complete |
 | Checked for interactive logon events for `backdooruser` | Complete |
 | Disabled account pending investigation | Complete |
 | Correlated with IR-003 (privilege escalation) | Complete |
@@ -100,4 +102,4 @@ Review of subsequent events revealed that `backdooruser` was added to the local 
 
 ## Lessons Learned
 
-The two-minute detection window between account creation and alert firing is acceptable. The critical insight is the correlation between this incident and IR-003 — account creation and privilege escalation occurring within minutes of each other should auto-correlate into a single high-severity incident. Consider implementing alert grouping in Sentinel to combine T1136 and T1098 events from the same host within a short time window.
+The gap of about 3 minutes between account creation (22:43:44) and the incident (22:47:00) is not a detection time: the rule was last saved at 22:47, after the account was created. The critical insight is the correlation between this incident and IR-003 — account creation and privilege escalation occurring within minutes of each other should auto-correlate into a single high-severity incident. Consider implementing alert grouping in Sentinel to combine T1136 and T1098 events from the same host within a short time window.

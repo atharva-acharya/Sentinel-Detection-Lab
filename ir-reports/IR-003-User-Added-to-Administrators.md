@@ -5,13 +5,15 @@
 | Field | Details |
 |---|---|
 | **Incident ID** | IR-003 |
-| **Sentinel Incident ID** | 4 |
+| **Sentinel Incident ID** | 4 (repeats of the same event: 11, 12) |
 | **Date** | 2026-06-11 |
 | **Severity** | High |
 | **Status** | Resolved |
 | **Analyst** | Atharva Acharya |
 | **MITRE ATT&CK Tactic** | Privilege Escalation |
 | **MITRE ATT&CK Technique** | T1098 - Account Manipulation |
+
+> **Corrected December 2026.** The first version said the logs showed `backdooruser` being added to Administrators and that the combined rule would have caught the chain. A recheck of the logs showed the 4732 event names only the group, so the member is inferred from the lab command and timing. The combined rule was not tested.
 
 ---
 
@@ -21,8 +23,8 @@
 **Rule Name:** User Added to Administrators Group  
 **Log Source:** Windows Security Events via Azure Monitor Agent (AMA)  
 **Event ID:** 4732 — A member was added to a security-enabled local group  
-**First Alert:** Jun 11, 2026 11:47 PM  
-**Incident Created:** Jun 11, 2026 11:57 PM (10-minute rule evaluation cycle)
+**First Alert:** Jun 11, 2026 11:47 PM (portal time, UTC+1)  
+**Incident Created:** Jun 11, 2026 11:57 PM (portal time, about 10 minutes after the event)
 
 **KQL Detection Query:**
 ```kql
@@ -71,7 +73,7 @@ The absence of identity risk data on `labadmin` is expected — this is a local 
 
 ### Step 4 — Activities Timeline
 
-The Activities tab showed one automated activity: Microsoft Defender XDR performed an alert correlation check at 11:57 PM, 10 minutes after the alert fired. Result: Completed. This is automated platform behaviour, not analyst-initiated.
+The Activities tab showed one automated activity: Microsoft Defender XDR performed an alert correlation check at 11:57 PM, 10 minutes after the alerted event. Result: Completed. This is automated platform behaviour, not analyst-initiated.
 
 ![Activities](../screenshots/investigation-activities.png)
 
@@ -96,13 +98,13 @@ SecurityEvent
 
 ![Hunting Query Results](../screenshots/investigation-hunting-query.png)
 
-**Critical finding:** The hunting query revealed that `backdooruser` was created by `labadmin` at 22:43:44 — exactly 4 minutes and 15 seconds before being added to the Administrators group. This two-stage sequence was not captured by the original alert. The analytics rule for Incident #4 only fired on the 4732 event — it had no visibility into the prior account creation.
+**Critical finding:** `labadmin` created `backdooruser` at 22:43:44, and `labadmin` added a member to Administrators at 22:47:59, 4 minutes and 15 seconds later. The 4732 row shows only the group in its target columns, not the member. That the member was `backdooruser` is inferred from the lab command and the timing. The analytics rule for Incident #4 only fired on the 4732 event, so it had no visibility into the account creation.
 
 This demonstrates a detection gap: the two events together constitute a complete persistence and privilege escalation chain, but they fired as separate incidents (IR-002 and IR-003) with no automated correlation. A threat actor creating a backdoor account and immediately granting it administrative access within a 5-minute window should trigger a single High-severity correlated incident.
 
 ### Step 6 — Scope Assessment
 
-To confirm no further privilege escalation or lateral movement occurred after the group membership change, a broader query was run:
+To check whether `backdooruser` was used after the group membership change, a further query was run:
 
 ```kql
 SecurityEvent
@@ -112,7 +114,7 @@ SecurityEvent
 | order by TimeGenerated asc
 ```
 
-No logon events (4624) were found for `backdooruser` following the group membership change, confirming the account was created and escalated but not subsequently used for interactive access during the investigation window.
+No logon events (4624) were found for `backdooruser` following the group membership change, so no interactive use of the account was seen during the investigation window.
 
 ---
 
@@ -121,19 +123,19 @@ No logon events (4624) were found for `backdooruser` following the group members
 | Time (UTC) | Event | Source |
 |---|---|---|
 | 22:43:44 | `backdooruser` account created by `labadmin` (Event ID 4720) | SecurityEvent |
-| 22:47:59 | `backdooruser` added to Administrators group by `labadmin` (Event ID 4732) | SecurityEvent |
+| 22:47:59 | Member added to Administrators by `labadmin` (Event ID 4732), inferred to be `backdooruser` | SecurityEvent |
 | 22:57:54 | Sentinel Incident #4 created — High severity | Microsoft Sentinel |
 | 23:07:00 | Analyst investigation initiated | Manual |
 | 23:07:00 | Incident graph examined — two entities identified | Sentinel Investigation |
-| 23:10:00 | Hunting query confirmed two-stage attack chain | KQL Hunt |
-| 23:15:00 | No backdooruser logon events confirmed — scope contained | KQL Hunt |
+| 23:10:00 | Hunting query showed account creation then group change | KQL Hunt |
+| 23:15:00 | No `backdooruser` logon events found | KQL Hunt |
 
 ---
 
 ## Findings
 
-1. `backdooruser` was created by `labadmin` at 22:43:44 — 4 minutes before this incident fired
-2. The two events (account creation + group escalation) form a deliberate two-stage persistence chain
+1. `backdooruser` was created by `labadmin` at 22:43:44, 4 minutes 15 seconds before the group change
+2. The two events (account creation + group escalation) form a two-stage persistence chain, with `backdooruser` as the added member inferred
 3. `backdooruser` was never used for interactive logon following escalation
 4. `labadmin` is the sole actor across both events — this account should be treated as compromised
 5. Both assets are WORKGROUP-joined with no Entra ID presence — no cloud identity risk data available
@@ -147,7 +149,7 @@ No logon events (4624) were found for `backdooruser` following the group members
 |---|---|
 | Incident graph examined — entities identified | Complete |
 | Hunting query run to reconstruct full attack chain | Complete |
-| Confirmed `backdooruser` creation preceded group escalation by 4 minutes | Complete |
+| Confirmed account creation preceded the group change by 4 minutes 15 seconds | Complete |
 | Confirmed no interactive logon by `backdooruser` post-escalation | Complete |
 | `backdooruser` disabled and removed from Administrators group | Complete |
 | `labadmin` password reset — account treated as compromised | Complete |
@@ -160,7 +162,7 @@ No logon events (4624) were found for `backdooruser` following the group members
 | Tactic | Technique | Sub-technique | Description |
 |---|---|---|---|
 | Persistence | T1136 | T1136.001 - Local Account | `backdooruser` created to maintain persistent access (correlated from IR-002) |
-| Privilege Escalation | T1098 | — | `backdooruser` added to local Administrators group |
+| Privilege Escalation | T1098 | — | `backdooruser` added to local Administrators group (member inferred) |
 
 ---
 
@@ -184,13 +186,13 @@ AccountCreation
 | project CreationTime, EscalationTime, NewAccount, Creator, Host
 ```
 
-This correlated rule would have caught the full attack chain as a single High-severity incident rather than two separate Medium/High alerts.
+This rule has not been tested. It is designed to raise one High-severity incident instead of two separate ones (Medium for the account creation, High for the group change). It joins on host only and does not check that both events concern the same account.
 
 ---
 
 ## Recommendations
 
-1. Implement the correlated KQL rule above — account creation followed by privilege escalation within 10 minutes on the same host should fire as a single Critical incident
+1. Implement the correlated KQL rule above — account creation followed by privilege escalation within 10 minutes on the same host should fire as a single High incident (not tested)
 2. Enable alert grouping in Sentinel to correlate T1136 and T1098 events from the same host within a 30-minute window
 3. Restrict local account creation to SYSTEM account only via Group Policy
 4. Implement Just-In-Time access for all Administrators group membership changes
@@ -202,6 +204,6 @@ This correlated rule would have caught the full attack chain as a single High-se
 
 The most significant finding from this investigation is not the attack itself — it is the detection gap it exposed. Two events forming a complete persistence and privilege escalation chain fired as separate, uncorrelated incidents. An analyst triaging a high-volume queue might investigate IR-003 without ever connecting it to IR-002.
 
-The correlated KQL rule developed during this investigation is a direct improvement over the original detection. Building it required understanding what the original rule missed — which is only visible when you hunt beyond the alert that fired.
+The correlated KQL rule drafted during this investigation is designed to improve on the original detection, but it has not been tested. Building it required understanding what the original rule missed — which is only visible when you hunt beyond the alert that fired.
 
 This is the difference between alert-driven triage and investigation-led analysis.

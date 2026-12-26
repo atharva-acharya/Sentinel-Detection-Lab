@@ -5,13 +5,15 @@
 | Field | Details |
 |---|---|
 | **Incident ID** | IR-004 |
-| **Sentinel Incident ID** | 5 |
+| **Sentinel Incident ID** | 7 |
 | **Date** | 2026-06-11 |
 | **Severity** | Medium |
 | **Status** | Resolved |
 | **Analyst** | Atharva Acharya |
 | **MITRE ATT&CK Tactic** | Discovery |
 | **MITRE ATT&CK Technique** | T1082 - System Information Discovery |
+
+> **Corrected December 2026.** The first version said five commands were confirmed in one second and that no suspicious network connections were found. A recheck of the logs showed rows for three commands (`whoami`, `ipconfig`, `systeminfo`) out of five run, and no network logs were collected.
 
 ---
 
@@ -22,10 +24,10 @@
 | 22:52:30 | `whoami.exe` executed by `labadmin` (Event ID 4688) |
 | 22:52:30 | `ipconfig.exe` executed by `labadmin` (Event ID 4688) |
 | 22:52:30 | `systeminfo.exe` executed by `labadmin` (Event ID 4688) |
-| 22:52:30 | `net.exe` executed for user and group enumeration (Event ID 4688) |
+| Not shown | `net user` and `net localgroup administrators` were also run in the lab, but are not in the query results |
 | 22:57:00 | Microsoft Sentinel analytics rule triggered — incident created |
 | 22:58:00 | Analyst investigation initiated |
-| 23:05:00 | Confirmed as simulated reconnaissance activity, no data exfiltration detected |
+| 23:05:00 | Confirmed as simulated reconnaissance activity |
 
 ---
 
@@ -60,28 +62,26 @@ SecurityEvent
 ### Affected Assets
 - **Host:** sentinel-win-vm (Azure VM, West US 2)
 - **Acting Account:** sentinel-win-vm\labadmin
-- **Processes Executed:** whoami.exe, ipconfig.exe, systeminfo.exe, net.exe
+- **Processes in query results:** whoami.exe, ipconfig.exe, systeminfo.exe
 
 ### Analysis
-At 22:52:30 UTC, a cluster of reconnaissance commands was executed on `sentinel-win-vm` within a sub-second window. The simultaneous execution of `whoami`, `ipconfig /all`, `systeminfo`, `net user`, and `net localgroup administrators` is consistent with an attacker or post-exploitation framework performing automated host enumeration immediately after gaining access.
+At 22:52:30 UTC, the logs show `whoami`, `ipconfig /all` and `systeminfo` running on `sentinel-win-vm` within one second. The lab simulation ran five commands: these three, plus `net user` and `net localgroup administrators`. The query results have no rows for the last two, and why was not checked. Host enumeration like this is consistent with an attacker looking around after gaining access.
 
-The commands collected the following information:
-- **whoami:** Current user context (`sentinel-win-vm\labadmin`) and privileges
-- **net user:** All local user accounts including `backdooruser`, `labadmin`, `DefaultAccount`, `Guest`, `WDAGUtilityAccount`
-- **net localgroup administrators:** Confirmed `backdooruser` and `labadmin` as local administrators
-- **ipconfig /all:** Full network configuration including IPv4 (10.0.0.4), DNS servers, DHCP configuration
-- **systeminfo:** OS version, patch level, hardware details, domain membership (WORKGROUP)
+The five commands return the following information (command output is not recorded in these logs):
+- **whoami:** Current user context
+- **net user:** Local user accounts
+- **net localgroup administrators:** Members of the local Administrators group
+- **ipconfig /all:** Network configuration, including IP addresses and DNS servers
+- **systeminfo:** OS version, patch level, hardware details, domain membership
 
-This data collectively provides an attacker with sufficient information to plan lateral movement, identify unpatched vulnerabilities, and understand the network topology.
+This information can help an attacker plan lateral movement and find unpatched software.
 
-The sub-second execution window strongly suggests these commands were run as part of a script rather than manually typed, which is characteristic of post-exploitation frameworks such as Cobalt Strike, Metasploit, or custom PowerShell scripts.
+The sub-second timing suggests a script rather than manual typing. Both ordinary scripts and post-exploitation tools behave this way.
 
 ### Findings
-- Five reconnaissance commands executed within a single second — scripted execution confirmed
-- Full host enumeration completed: users, groups, network, OS details
-- `backdooruser` confirmed as Administrator via `net localgroup` output
-- No evidence of data exfiltration following reconnaissance
-- No C2 network connections detected in the incident window
+- Three reconnaissance commands logged within one second (five were run in the lab), which suggests a script
+- The commands run cover users, groups, network and OS details
+- Data exfiltration and C2 traffic were not checked: no network logs were collected
 
 ---
 
@@ -89,10 +89,9 @@ The sub-second execution window strongly suggests these commands were run as par
 
 | Action | Status |
 |---|---|
-| Identified all processes executed in the incident window | Complete |
-| Reviewed network connections from host post-reconnaissance | Complete |
-| Confirmed no outbound connections to suspicious IPs | Complete |
-| Correlated with IR-002 and IR-003 — same session | Complete |
+| Identified processes matching the rule's command list | Complete |
+| Network connections after reconnaissance | Not checked, no network logs collected |
+| Correlated with IR-002 and IR-003: same host and account | Complete |
 | Incident marked as simulated lab activity | Complete |
 
 ---
@@ -103,7 +102,7 @@ The sub-second execution window strongly suggests these commands were run as par
 |---|---|---|---|
 | Discovery | T1082 | — | System Information Discovery via systeminfo.exe and ipconfig.exe |
 | Discovery | T1033 | — | System Owner/User Discovery via whoami.exe |
-| Discovery | T1087 | T1087.001 - Local Account | Account Discovery via net user and net localgroup |
+| Discovery | T1087 | T1087.001 - Local Account | Account Discovery via net user and net localgroup (run in the lab, not in the query results) |
 
 ---
 
@@ -113,10 +112,10 @@ The sub-second execution window strongly suggests these commands were run as par
 2. Alert on execution of reconnaissance commands outside of approved maintenance windows
 3. Implement script block logging to capture full PowerShell execution context
 4. Deploy EDR solution to detect post-exploitation framework signatures
-5. Monitor for rapid sequential execution of multiple discovery commands — this is a high-confidence IOC
+5. Monitor for rapid sequential execution of multiple discovery commands — this is a useful sign, though admin scripts can do the same
 
 ---
 
 ## Lessons Learned
 
-The sub-second execution window of multiple reconnaissance commands is a high-confidence indicator of scripted post-exploitation activity. The current detection rule triggers on individual command names — consider adding a rule that specifically detects rapid sequential execution (3+ discovery commands within 5 seconds from the same process parent) as this would reduce false positives from legitimate administrative activity while catching automated enumeration.
+Several reconnaissance commands within one second suggest a script. That alone does not show it is malicious. The current detection rule triggers on individual command names — consider adding a rule (not tested) that specifically detects rapid sequential execution (3+ discovery commands within 5 seconds from the same process parent) as this would reduce false positives from legitimate administrative activity while catching automated enumeration.

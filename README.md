@@ -6,7 +6,7 @@ A personal Azure lab: I simulated five attacks on one Windows Server VM and wrot
 
 **Question:** If someone on an Azure Windows server creates a backdoor admin account and then clears the Security log, does Microsoft Sentinel still catch it and keep the evidence?
 
-**Finding:** In this personal Azure lab, 5 KQL analytics rules raised 14 incidents across 5 techniques, including 20 failed logons in 10 seconds and a new local account added to Administrators 4 minutes 15 seconds after it was created. The log clear (Event ID 1102) was captured and every earlier event stayed in Sentinel. Investigation also found a gap: the account creation and the admin escalation fired as two separate incidents. All activity was simulated by me, so no true or false positive rate was measured.
+**Finding:** In this personal Azure lab, 5 KQL analytics rules raised 14 incidents from five simulated attacks (many are repeats of the same events, because each rule looks back up to an hour every time it runs). The attacks included 20 failed logons in 10 seconds, and an Administrators group change 4 minutes 15 seconds after a new local account was created. The log clear (Event ID 1102) was recorded, and earlier events already sent to Sentinel stayed there. Investigation also found a gap: the account creation and the admin escalation fired as two separate incidents. All activity was simulated by me, so no true or false positive rate was measured.
 
 **Recommendation:** Correlate account creation (4720) and Administrators group changes (4732) on the same host into one High incident, and alert on 3 or more discovery commands within 5 seconds rather than on single commands, to cut false positives. Forward System and Application logs as well as Security, alert on any log clear, and keep workspace data for at least 90 days.
 
@@ -14,9 +14,9 @@ A personal Azure lab: I simulated five attacks on one Windows Server VM and wrot
 |---|---|---|---|
 | Brute Force - Multiple Failed Logon Attempts | T1110 Brute Force | 20 failed logons (4625) against a non-existent account in 10 seconds | [IR-001](ir-reports/IR-001-Brute-Force-Failed-Logons.md) |
 | New Local User Account Created | T1136.001 Local Account | `backdooruser` created by `labadmin` (4720) | [IR-002](ir-reports/IR-002-New-Local-User-Created.md) |
-| User Added to Administrators Group | T1098 Account Manipulation | `backdooruser` added to Administrators (4732) 4 min 15 s after creation, as a separate incident | [IR-003](ir-reports/IR-003-User-Added-to-Administrators.md) |
-| Suspicious Reconnaissance Commands | T1082 System Information Discovery | whoami, ipconfig, systeminfo and net commands run within one second (4688) | [IR-004](ir-reports/IR-004-Suspicious-Reconnaissance-Commands.md) |
-| Security Event Log Cleared | T1070.001 Clear Windows Event Logs | `wevtutil cl Security` (1102), with all earlier events preserved | [IR-005](ir-reports/IR-005-Security-Log-Cleared.md) |
+| User Added to Administrators Group | T1098 Account Manipulation | Member added to Administrators (4732) 4 min 15 s after `backdooruser` was created, as a separate incident (that it was `backdooruser` is inferred) | [IR-003](ir-reports/IR-003-User-Added-to-Administrators.md) |
+| Suspicious Reconnaissance Commands | T1082 System Information Discovery | whoami, ipconfig and systeminfo logged within one second (4688); net commands were also run but are not in the query results | [IR-004](ir-reports/IR-004-Suspicious-Reconnaissance-Commands.md) |
+| Security Event Log Cleared | T1070.001 Clear Windows Event Logs | `wevtutil cl Security` (1102); earlier events were already in the workspace | [IR-005](ir-reports/IR-005-Security-Log-Cleared.md) |
 
 **Skills shown:** Microsoft Sentinel, KQL, Azure Monitor Agent, Log Analytics, Windows Security events, incident investigation and hunting, MITRE ATT&CK.
 
@@ -38,8 +38,8 @@ A cloud-based SIEM detection lab built on Microsoft Sentinel, demonstrating end-
 | **Log Source** | Windows Security Events via Azure Monitor Agent (AMA) |
 | **Target VM** | Windows Server 2022 Datacenter Azure Edition (Standard B2s v2) |
 | **Attacks Simulated** | 5 techniques across 5 MITRE ATT&CK tactics |
-| **KQL Rules Created** | 5 scheduled analytics rules |
-| **Incidents Generated** | 14 incidents across all attack simulations |
+| **KQL Rules Created** | 5 scheduled analytics rules, one per attack. A sixth, a watchlist match, was added on 12 June ([screenshot](screenshots/analytics-rules-final.png)) and has no report |
+| **Incidents Generated** | 14 incidents from five simulated attacks, many of them repeats of the same events |
 | **IR Reports** | 5 structured incident response reports |
 
 ---
@@ -131,7 +131,7 @@ SecurityEvent
 ### Analytics Rules - All 5 Rules Active
 ![Analytics Rules](screenshots/analytics-rules.png)
 
-### Incidents - 14 Incidents Generated
+### Incidents - 14 Incidents from Five Attacks, Including Repeats
 ![Incidents](screenshots/incidents.png)
 
 ### KQL Detection Results - All Event IDs Confirmed
@@ -214,11 +214,11 @@ wevtutil cl Security
 
 ## Key Findings
 
-1. **Cloud SIEM prevents local log clearing:** Event ID 1102 was captured by Sentinel before the local Security log was wiped, demonstrating that AMA-based ingestion makes local evidence destruction ineffective.
+1. **Forwarded logs survive a local clear:** Events already sent to Sentinel stayed there after the Security log was cleared, and the clear itself was recorded (Event ID 1102). Events not yet sent could be lost.
 
-2. **Sub-second reconnaissance:** Four discovery commands ran within a single second, a pattern that points to scripted post-exploitation activity rather than legitimate admin work.
+2. **Sub-second reconnaissance:** Five discovery commands were run in the simulation. The log results show three of them (`whoami`, `ipconfig`, `systeminfo`) within one second, which suggests a script.
 
-3. **Attack chain correlation:** IR-002 (account creation) and IR-003 (privilege escalation) occurring within 4 minutes on the same host represent a complete persistence chain that warrants a single High-severity incident.
+3. **Attack chain correlation:** IR-002 (account creation) and IR-003 (privilege escalation) happened 4 minutes 15 seconds apart on the same host. Taken together with the lab commands, they are a persistence chain that warrants a single High-severity incident.
 
 ---
 
@@ -241,6 +241,19 @@ This lab directly covers the following Microsoft SC-200 (Security Operations Ana
 | Investigate incidents in Microsoft Sentinel | Investigation graph, entity pages, hunting queries       |
 | Identify threats using KQL                  | 5 detection queries across multiple MITRE ATT&CK tactics |
 | Configure automated responses               | Alert grouping, incident creation settings               |
+
+---
+
+## Corrections
+
+Corrected December 2026.
+
+- The 14 incidents include repeats of the same events. They are not 14 separate attacks.
+- Event 1102 records the log clear itself. It is not captured before the wipe, and System and Application logs were not collected.
+- The Administrators group event does not name the added account. `backdooruser` is inferred from the lab command and timing.
+- Reconnaissance: five commands were run, three appear in the query results, and network traffic was not checked.
+- The time between an attack and its incident is not a detection time. The rule list shows each rule was last saved after its attack ([screenshot](screenshots/analytics-rules.png)), so detection speed was not measured.
+- Sentinel incident numbers in the reports now match the incident list, and timing claims in IR-001 and IR-002 are fixed.
 
 ---
 

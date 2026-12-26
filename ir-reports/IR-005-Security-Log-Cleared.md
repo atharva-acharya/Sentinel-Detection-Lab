@@ -5,13 +5,15 @@
 | Field | Details |
 |---|---|
 | **Incident ID** | IR-005 |
-| **Sentinel Incident ID** | 6 |
+| **Sentinel Incident ID** | 10 |
 | **Date** | 2026-06-11 |
 | **Severity** | High |
 | **Status** | Resolved |
 | **Analyst** | Atharva Acharya |
 | **MITRE ATT&CK Tactic** | Defense Evasion |
 | **MITRE ATT&CK Technique** | T1070.001 - Indicator Removal: Clear Windows Event Logs |
+
+> **Corrected December 2026.** The first version said event 1102 was captured before the log was wiped, that evidence preservation was guaranteed, and that System and Application logs showed no clearing. A recheck of the logs showed 1102 records the clearing itself, earlier events survived because they had already been sent to the workspace, and System and Application logs were not collected.
 
 ---
 
@@ -22,7 +24,7 @@
 | 22:56:43 | Windows Security event log cleared on `sentinel-win-vm` (Event ID 1102) |
 | 23:01:00 | Microsoft Sentinel analytics rule triggered — High severity incident created |
 | 23:02:00 | Analyst investigation initiated |
-| 23:10:00 | Confirmed as deliberate log clearing, prior events preserved in Sentinel workspace |
+| 23:10:00 | Confirmed as deliberate log clearing, earlier events still in Sentinel workspace |
 
 ---
 
@@ -57,20 +59,20 @@ SecurityEvent
 - **Method:** `wevtutil cl Security` executed via PowerShell
 
 ### Analysis
-At 22:56:43 UTC, the Windows Security event log was cleared on `sentinel-win-vm`. Event ID 1102 is generated when the Security log is cleared and is itself captured by the Azure Monitor Agent before the log wipe takes effect — this is a critical design feature of cloud-based SIEM ingestion that prevents local log clearing from destroying evidence.
+At 22:56:43 UTC, the Windows Security event log was cleared on `sentinel-win-vm`. Event ID 1102 is written when the log is cleared, and the Azure Monitor Agent sent it to the workspace.
 
 The log clearing occurred approximately 4 minutes after the reconnaissance activity identified in IR-004, which is consistent with an attacker completing their initial access objectives and attempting to remove forensic evidence before exiting or establishing persistence.
 
-Key finding: **All prior events were already ingested into the Sentinel workspace before the log was cleared.** The attacker's attempt to destroy evidence was unsuccessful because cloud SIEM ingestion operates continuously and independently of local log storage. Events from IR-001 through IR-004 remain fully available in the Log Analytics workspace.
+Key finding: **The events behind IR-001 to IR-004 were still in the Sentinel workspace after the log was cleared,** because they had already been sent there.
 
-This is a textbook example of why cloud-based SIEM with near-real-time ingestion is a critical defensive control. Local log clearing — a technique that would have been highly effective against on-premises SIEM solutions — is entirely ineffective against a properly configured Sentinel deployment.
+Any SIEM that had already received the logs would keep them. Events not yet sent when a log is cleared could be lost.
 
 ### Findings
 - Security event log cleared at 22:56:43 UTC using `wevtutil cl Security`
 - Log clearing occurred post-reconnaissance — consistent with attacker cleanup
-- All prior events (IR-001 through IR-004) preserved in Sentinel workspace
-- No evidence of System or Application log clearing
-- Single Event ID 1102 recorded — confirms one deliberate clearing action
+- Earlier events (IR-001 through IR-004) still present in Sentinel workspace
+- System and Application logs were not collected, so they were not checked for clearing
+- Single Event ID 1102 recorded: one clearing of the Security log
 
 ---
 
@@ -78,9 +80,9 @@ This is a textbook example of why cloud-based SIEM with near-real-time ingestion
 
 | Action | Status |
 |---|---|
-| Confirmed Event ID 1102 captured in Sentinel before local log cleared | Complete |
+| Confirmed Event ID 1102 received in Sentinel | Complete |
 | Verified all prior incident events preserved in Log Analytics workspace | Complete |
-| Reviewed for additional log clearing attempts (System, Application logs) | Complete |
+| Clearing of System and Application logs | Not collected, so not checked |
 | Confirmed wevtutil execution via Event ID 4688 process creation logs | Complete |
 | Correlated with full incident timeline IR-001 through IR-005 | Complete |
 
@@ -106,6 +108,4 @@ This is a textbook example of why cloud-based SIEM with near-real-time ingestion
 
 ## Lessons Learned
 
-This incident demonstrates the single most important advantage of cloud-based SIEM over on-premises solutions: local log clearing cannot destroy evidence that has already been ingested. The attacker's use of `wevtutil cl Security` — a technique that would have been highly effective a decade ago — had zero impact on the investigation because every event was already in Sentinel.
-
-This finding should be documented as a key selling point of the architecture in the lab README. For any interviewer asking why you chose cloud SIEM, this is the answer: evidence preservation is guaranteed regardless of what the attacker does to the endpoint.
+Sending logs off the host as they are written matters: `wevtutil cl Security` did not remove the events already in the workspace. This is not a guarantee. It depends on the agent sending events before an attacker clears the log or stops the agent, and only the Security log was collected here.
